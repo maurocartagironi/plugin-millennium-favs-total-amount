@@ -1,62 +1,46 @@
 /**
- * Total de Deseados: en la página de tu lista de deseados de Steam muestra
- * un panel con lo que costaría comprar todo, en dólares y en pesos.
+ * Wishlist Total: en la página de tu lista de deseados de Steam muestra un
+ * panel con lo que costaría comprar todo, en la moneda de la tienda (USD).
+ *
+ * No convierte a otras monedas: cada monto va en su propio elemento, con el
+ * mismo formato que la tienda, para que otros plugins puedan procesarlo.
  */
-
-type Pricing = { rate: number; source: string; iva: number; extra: number; error?: string };
 
 const PANEL_ID = 'fta-wishlist-panel';
 
-
-let pricing: Pricing | null = null;
-
-// Millennium a veces entrega el JSON ya parseado
-const asObject = <T,>(v: unknown): T => (typeof v === 'string' ? JSON.parse(v) : v) as T;
-
-
-
-/** Dólar oficial + IVA (lo que paga cualquiera con tarjeta argentina) */
-function toArs(usd: number, p: Pricing) {
-	return usd * p.rate * (1 + p.iva / 100);
-}
-
-/** Además con Ingresos Brutos (CABA / Prov. Buenos Aires y otras provincias) */
-function toArsIibb(usd: number, p: Pricing) {
-	return usd * p.rate * (1 + p.iva / 100 + p.extra / 100);
-}
-
-const arsFmt = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 });
-const rateFmt = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 });
 const usdFmt = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** Monto en el formato que usa la tienda, en un elemento propio para que otros plugins puedan leerlo */
+const money = (usd: number, cls = '') => `<span class="fta-amount ${cls}">US$ ${usdFmt.format(usd)}</span>`;
 
 /** Escapa texto que viene de Steam antes de insertarlo en el HTML */
 const esc = (v: unknown) =>
 	String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
-
 
 function injectStyles() {
 	if (document.getElementById('fta-styles')) return;
 	const style = document.createElement('style');
 	style.id = 'fta-styles';
 	style.textContent = `
-		#${PANEL_ID} { position: fixed; right: 16px; bottom: 16px; z-index: 99999; min-width: 260px;
+		#${PANEL_ID} { position: fixed; right: 16px; bottom: 16px; z-index: 99999; min-width: 260px; max-width: 320px;
 			background: #1b2838f2; color: #c7d5e0; border: 1px solid #66c0f4; border-radius: 6px;
 			padding: 12px 14px; font-family: "Motiva Sans", Arial, sans-serif; font-size: 13px; box-shadow: 0 4px 16px #0008; }
 		#${PANEL_ID} h4 { margin: 0 0 8px; color: #fff; font-size: 14px; display: flex; justify-content: space-between; }
-		#${PANEL_ID} .row { display: flex; justify-content: space-between; gap: 12px; margin: 3px 0; }
-		#${PANEL_ID} .big { color: #9fd36b; font-size: 18px; font-weight: bold; }
-		#${PANEL_ID} .mid { color: #9fd36b; font-size: 15px; font-weight: bold; }
 		#${PANEL_ID} .sec { padding: 6px 0; border-top: 1px solid #ffffff1a; }
 		#${PANEL_ID} .sec.grand { border-top: 1px solid #66c0f4; margin-top: 2px; }
 		#${PANEL_ID} .t { color: #fff; }
-		#${PANEL_ID} .sub { font-size: 11px; opacity: .65; max-width: 280px; }
+		#${PANEL_ID} .fta-amount { display: inline-block; color: #beee11; font-weight: bold; }
+		#${PANEL_ID} .fta-amount.big { font-size: 20px; }
+		#${PANEL_ID} .fta-amount.mid { font-size: 16px; }
+		#${PANEL_ID} .fta-amount.small { font-size: 11px; color: #c7d5e0; font-weight: normal; }
+		#${PANEL_ID} .sub { font-size: 11px; opacity: .75; }
 		#${PANEL_ID} .muted { opacity: .65; font-size: 11px; margin-top: 6px; }
 		#${PANEL_ID} button { background: none; border: none; color: #66c0f4; cursor: pointer; font-size: 12px; padding: 0; }
 	`;
 	document.head.appendChild(style);
 }
 
-/* ---------- Total de la lista de deseados ---------- */
+/* ---------- Datos de la lista de deseados ---------- */
 
 type PriceOverview = { currency: string; initial: number; final: number; discount_percent: number };
 
@@ -79,7 +63,7 @@ async function getPrices(appids: number[], onProgress: (done: number) => void) {
 				result[id] = entry?.success && entry.data?.price_overview ? entry.data.price_overview : null;
 			}
 		} catch (e) {
-			console.error('[Total de Deseados] Error pidiendo precios', e);
+			console.error('[Wishlist Total] Error pidiendo precios', e);
 			for (const id of chunk) result[id] = null;
 		}
 		onProgress(Math.min(i + BATCH, appids.length));
@@ -140,19 +124,18 @@ function renderPanel(html: string) {
 	if (!panel) {
 		panel = document.createElement('div');
 		panel.id = PANEL_ID;
-		// Avisa a otros plugins (como Steam en Pesos) que no conviertan los montos de este panel
-		panel.setAttribute('data-no-ars', '');
 		document.body.appendChild(panel);
 	}
 	panel.innerHTML = html;
 	panel.querySelector('[data-fta="close"]')?.addEventListener('click', () => panel!.remove());
-	panel.querySelector('[data-fta="refresh"]')?.addEventListener('click', () => showWishlistTotal());
+	panel.querySelector('[data-fta="refresh"]')?.addEventListener('click', () => {
+		showWishlistTotal().catch((e) => console.error('[Wishlist Total]', e));
+	});
 }
 
-const header = `<h4>Lista de deseados <span><button data-fta="refresh">↻</button>&nbsp;&nbsp;<button data-fta="close">✕</button></span></h4>`;
+const header = `<h4>Lista de deseados <span><button data-fta="refresh" title="Recalcular">↻</button>&nbsp;&nbsp;<button data-fta="close" title="Cerrar">✕</button></span></h4>`;
 
 async function showWishlistTotal() {
-	if (!pricing) return;
 	renderPanel(`${header}<div>Leyendo tu lista…</div>`);
 
 	let appids: number[];
@@ -171,52 +154,45 @@ async function showWishlistTotal() {
 	const priced = appids.filter((id) => prices[id]);
 	const types = await getTypes(priced, (done) => renderPanel(`${header}<div>Revisando artículos… ${done}/${priced.length}</div>`));
 
-	let finalCents = 0, initialCents = 0, count = 0, onSale = 0, noPrice = 0, hwCents = 0;
-	const hwNames: string[] = [];
-	const detail: string[] = [];
+	let finalCents = 0, initialCents = 0, count = 0, onSale = 0, noPrice = 0, otherCents = 0;
+	const otherNames: string[] = [];
 
 	for (const id of appids) {
 		const p = prices[id];
-		if (!p) { noPrice++; detail.push(`${id}: sin precio`); continue; }
+		if (!p) { noPrice++; continue; }
 		const t = types[id];
-		const isHardware = t ? !SOFTWARE_TYPES.has(t.type) : false;
-		detail.push(`${id} [${t?.type ?? '?'}] ${t?.name ?? ''}: ${p.currency} ${(p.final / 100).toFixed(2)}${isHardware ? '  (excluido)' : ''}`);
-		if (isHardware) { hwCents += p.final; hwNames.push(t!.name); continue; }
+		const isSoftware = t ? SOFTWARE_TYPES.has(t.type) : true;
+		if (!isSoftware) { otherCents += p.final; otherNames.push(t!.name); continue; }
 		count++;
 		finalCents += p.final;
 		initialCents += p.initial;
 		if (p.discount_percent > 0) onSale++;
 	}
-	console.log('[Total de Deseados] Precios usados:\n' + detail.join('\n'));
 
-	const usd = finalCents / 100;
-	const usdFull = initialCents / 100;
-	const savingUsd = usdFull - usd;
+	const games = finalCents / 100;
+	const saving = (initialCents - finalCents) / 100;
+	const other = otherCents / 100;
 
-	const p = pricing!;
-	const otherUsd = hwCents / 100;
-	const allUsd = usd + otherUsd;
-
-	const section = (title: string, subtitle: string, amountUsd: number, big = false) => `
-		<div class="sec ${big ? 'grand' : ''}">
-			<div class="row"><span class="t">${title}</span><span>US$ ${usdFmt.format(amountUsd)}</span></div>
+	const section = (title: string, subtitle: string, amount: number, size: 'big' | 'mid') => `
+		<div class="sec ${size === 'big' ? 'grand' : ''}">
+			<div class="t">${title}</div>
 			${subtitle ? `<div class="sub">${subtitle}</div>` : ''}
-			<div class="${big ? 'big' : 'mid'}">${arsFmt.format(toArs(amountUsd, p))}</div>
-			${p.extra > 0 ? `<div class="sub">con IIBB (${p.extra}%) ≈ ${arsFmt.format(toArsIibb(amountUsd, p))}</div>` : ''}
+			<div>${money(amount, size)}</div>
 		</div>`;
+
+	const savingLine = onSale && saving > 0.009
+		? `<div class="sub">${onSale} en oferta · ahorrás</div><div>${money(saving, 'small')}</div>`
+		: '';
 
 	renderPanel(`
 		${header}
-		${section('Juegos y DLCs', `${count} artículos${onSale ? ` · ${onSale} en oferta (ahorrás ${arsFmt.format(toArs(savingUsd, pricing))})` : ''}`, usd)}
-		${hwNames.length ? section('Resto de la lista', esc(hwNames.join(', ')), otherUsd) : ''}
-		${hwNames.length ? section('Total de toda la lista', `${count + hwNames.length} artículos con precio`, allUsd, true) : ''}
-		<div class="muted">
-			${noPrice ? `${noPrice} sin precio (gratis, sin lanzar o no disponibles en tu región)<br>` : ''}
-			Dólar $ ${rateFmt.format(pricing.rate)} · IVA ${pricing.iva}%${pricing.extra ? ` · IIBB ${pricing.extra}%` : ''}
-		</div>
+		${section('Juegos y DLCs', `${count} artículos`, games, otherNames.length ? 'mid' : 'big')}
+		${savingLine}
+		${otherNames.length ? section('Resto de la lista', esc(otherNames.join(', ')), other, 'mid') : ''}
+		${otherNames.length ? section('Total de toda la lista', `${count + otherNames.length} artículos con precio`, games + other, 'big') : ''}
+		${noPrice ? `<div class="muted">${noPrice} sin precio (gratis, sin lanzar o no disponibles en tu región)</div>` : ''}
 	`);
 }
-
 
 function isWishlistPage() {
 	return /^https:\/\/store\.steampowered\.com\/wishlist\//.test(location.href);
@@ -227,20 +203,9 @@ function isWishlistPage() {
 export default async function main() {
 	if (!isWishlistPage()) return;
 
-	try {
-		pricing = asObject<Pricing>(await backend.getPricing());
-	} catch (e) {
-		console.error('[Total de Deseados] No se pudo obtener la cotización', e);
-		return;
-	}
-	if (!pricing || pricing.rate <= 0) {
-		console.warn('[Total de Deseados] Sin cotización disponible', pricing?.error);
-		return;
-	}
-
 	const start = () => {
 		injectStyles();
-		showWishlistTotal().catch((e) => console.error('[Total de Deseados]', e));
+		showWishlistTotal().catch((e) => console.error('[Wishlist Total]', e));
 	};
 
 	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });

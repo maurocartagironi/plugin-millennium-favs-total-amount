@@ -1,9 +1,9 @@
 [plugin]
 id = "com.mauro.favstotal"
-name = "Total de Deseados"
+name = "Wishlist Total"
 version = "1.0.0"
 author = "Mauro"
-description = "Muestra cuánto costaría comprar toda tu lista de deseados de Steam, en dólares y en pesos argentinos con impuestos."
+description = "Shows how much it would cost to buy your entire Steam wishlist, split into games and DLCs, other items, and a grand total, including current discounts."
 
 [assets]
 resources = ["resources/**/*"]
