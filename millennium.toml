@@ -1,0 +1,32 @@
+[plugin]
+id = "com.mauro.favstotal"
+name = "Total de Deseados"
+version = "1.0.0"
+author = "Mauro"
+description = "Muestra cuánto costaría comprar toda tu lista de deseados de Steam, en dólares y en pesos argentinos con impuestos."
+
+[assets]
+resources = ["resources/**/*"]
+
+[backend]
+entry = "backend/main.lua"
+sources = ["backend/**/*.lua"]
+
+[frontend]
+entry = "frontend/index.tsx"
+
+[webkit]
+entry = "webview/preload.ts"
+
+[compiler]
+output_path = "auto"
+starlight_version = "1.1.7"
+
+[dev]
+auto_restart = true
+reload_steamui_when = "both"
+
+[logger]
+backend_prefix  = "BCK"
+frontend_prefix = "FRT"
+webview_prefix  = "WEB"
